@@ -24,11 +24,13 @@ final class RecordBar {
     private Point place;
     private Window window;
     private int shown = -1;
+    /** This Windows cannot keep it out of the video. */
+    private boolean impossible;
 
     RecordBar(DesktopApp app) { this.app = app; }
 
     void show(boolean on) {
-        if (on == (window != null)) return;
+        if (on == (window != null) || on && impossible) return;
         if (!on) {
             window.dispose();
             window = null;
@@ -66,6 +68,7 @@ final class RecordBar {
         // Better no clock than a clock in the video.
         if (!(FFmpeg.WINDOWS ? Windows.hideFromRecordings(next) : Boolean.getBoolean("laqta.bar"))) {
             next.dispose();
+            impossible = true;
             return;
         }
         window = next;

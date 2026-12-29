@@ -172,13 +172,13 @@ final class StudioWindow extends Frame implements Studio.Host {
                 stage.mousePressed(x(event), y(event), button(event));
             }
             @Override
-            public void mouseReleased(MouseEvent event) { stage.mouseReleased(x(event), y(event), button(event)); }
+            public void mouseReleased(MouseEvent event) { if (stage != null) stage.mouseReleased(x(event), y(event), button(event)); }
             @Override
-            public void mouseMoved(MouseEvent event) { stage.mouseMoved(x(event), y(event)); }
+            public void mouseMoved(MouseEvent event) { if (stage != null) stage.mouseMoved(x(event), y(event)); }
             @Override
-            public void mouseDragged(MouseEvent event) { stage.mouseMoved(x(event), y(event)); }
+            public void mouseDragged(MouseEvent event) { if (stage != null) stage.mouseMoved(x(event), y(event)); }
             @Override
-            public void mouseExited(MouseEvent event) { if (event.getModifiersEx() == 0) stage.mouseMoved(-1, -1); }
+            public void mouseExited(MouseEvent event) { if (stage != null && event.getModifiersEx() == 0) stage.mouseMoved(-1, -1); }
             @Override
             public void mouseWheelMoved(MouseWheelEvent event) { stage.wheel(x(event), y(event), -event.getPreciseWheelRotation(), event.isControlDown(), event.isShiftDown()); }
         };
@@ -365,6 +365,19 @@ final class StudioWindow extends Frame implements Studio.Host {
 
     @Override
     public dev.laqta.core.Updates updates() { return app.updates(); }
+
+    @Override
+    public boolean light() { return app.light(); }
+
+    @Override
+    public boolean report() {
+        try {
+            Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new java.awt.datatransfer.StringSelection(app.report()), null);
+            return true;
+        } catch (IllegalStateException e) {
+            return false; // another program holds the clipboard
+        }
+    }
 
     @Override
     public void update() {

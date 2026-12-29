@@ -40,6 +40,10 @@ public final class Studio {
         default dev.laqta.core.Updates updates() { return null; }
         /** Computer app: fetches the newer version, installs it and opens again. */
         default void update() {}
+        /** Computer app: false when recording costs the CPU, and so the game, a lot. */
+        default boolean light() { return true; }
+        /** Computer app: copies what helps to find a problem. False when that did not work. */
+        default boolean report() { return false; }
         /** Computer app: changed settings that the window itself follows. */
         default void settingsChanged() {}
     }

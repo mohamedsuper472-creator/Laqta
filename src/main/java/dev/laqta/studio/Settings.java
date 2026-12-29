@@ -105,7 +105,7 @@ final class Settings implements Studio.Page {
         if (screens.size() > 1) choice(ui, "screen", java.util.stream.IntStream.range(0, screens.size()).boxed().toList(), config.screen, screens::get, value -> config.screen = value);
         int real = studio.host.screenHeight(), height = config.height == 0 ? real > 0 ? real : 1080 : real > 0 ? Math.min(real, config.height) : config.height, width = height * 16 / 9;
         long bits = config.bitrate > 0 ? config.bitrate * 1_000_000L : Encoders.bitrate(width, height, config.fps, config.quality);
-        boolean cpu = config.activeEncoder().equals("libx264");
+        boolean cpu = config.activeEncoder().equals("libx264") || !studio.host.light();
         ui.label(tr("settings.estimate", config.height == 0 ? resolution(0) : width + "x" + height, Math.round((bits + config.audioBitrate * 1000L) * 60 / 8e6)), x + 6, y + 6, w - 12, 12.5f, Ui.DIM, false);
         ui.label(tr(cpu ? "settings.using_cpu" : "settings.using_gpu"), x + 6, y + 26, w - 12, 12.5f, cpu ? Ui.DIM : Ui.MINT, false);
         if (real > 0 && config.height > real) ui.label(tr("settings.height.app.tip", real + "p"), x + 6, y + 46, w - 12, 12.5f, Ui.YELLOW, true);
@@ -164,6 +164,7 @@ final class Settings implements Studio.Page {
         choice(ui, "language", List.of("auto", "en", "ar"), config.language, value -> tr("settings.language." + value), value -> config.language = value);
         if (studio.app.inGame()) toggle(ui, "menu_buttons", config.menuButtons, value -> config.menuButtons = value);
         else toggle(ui, "tray", config.tray, value -> config.tray = value);
+        if (!studio.app.inGame()) action(ui, "report", tr("settings.report.copy"), () -> studio.say(tr(studio.host.report() ? "settings.report.done" : "settings.report.busy")));
         action(ui, "save_folder", tr("settings.change"), () -> studio.host.chooseFolder(config.videoFolder(), folder -> studio.stage.post(() -> config.folder = folder.toString())));
         ui.label(config.videoFolder().toString(), x + 16, y, w - 32, 12.5f, Ui.DIM, false);
         y += 34;

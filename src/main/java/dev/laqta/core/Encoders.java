@@ -7,6 +7,9 @@ public final class Encoders {
     private static final double[] BITS_PER_PIXEL = {0.12, 0.27, 0.40, 0.55};
     private static final double REFERENCE = 1280 * 720;
 
+    /** Whether Intel's separate video part may be used; found out by trying. */
+    public static volatile boolean intelLight;
+
     private Encoders() {}
 
     public static String pixelFormat(String encoder) {
@@ -25,7 +28,10 @@ public final class Encoders {
         List<String> args = new ArrayList<>(List.of("-c:v", encoder));
         switch (encoder) {
             case "h264_nvenc" -> args.addAll(List.of("-preset", (long) width * height * fps > 2560L * 1440 * 60 ? "p2" : "p4", "-tune", "hq", "-rc", "vbr", "-spatial-aq", "1", "-forced-idr", "1"));
-            case "h264_qsv" -> args.addAll(List.of("-preset", "faster", "-forced_idr", "1"));
+            case "h264_qsv" -> {
+                args.addAll(List.of("-preset", intelLight ? "medium" : "faster", "-forced_idr", "1"));
+                if (intelLight) args.addAll(List.of("-low_power", "1"));
+            }
             case "h264_mf" -> args.addAll(List.of("-hw_encoding", "1"));
             case "h264_videotoolbox" -> args.addAll(List.of("-realtime", "1"));
             default -> {

@@ -28,7 +28,6 @@ public class CaptureSession {
     /** Present when the pieces hold game sound and voice as extra tracks. */
     public static final String SPLIT_MARKER = "split";
     private static final int PIECE_SECONDS = 2;
-    private static final String LIST = "segments.csv";
     private static final long REPEAT_AFTER_NANOS = 500_000_000L;
 
     /** A captured picture. {@code release} hands the memory back to the graphics code. */
@@ -47,6 +46,8 @@ public class CaptureSession {
     protected volatile long startNanos;
     private volatile long stopNanos;
     private volatile Exception failure;
+    /** How often the encoder had to be started again. Every start writes its own list and its own pieces. */
+    protected int part;
 
     public CaptureSession(Config config, Path directory, int width, int height, int videoWidth, int videoHeight) throws IOException {
         this.config = config;
@@ -98,10 +99,24 @@ public class CaptureSession {
         Process process = null;
         try (AudioMixer mixer = new AudioMixer(config)) {
             if (mixer.tracks() == 2) Files.writeString(directory.resolve(SPLIT_MARKER), "");
-            process = FFmpeg.start(arguments(mixer), ProcessBuilder.Redirect.to(directory.resolve("encoder.log").toFile()), readsScreen());
-            feed(process, mixer);
-            if (!process.waitFor(60, TimeUnit.SECONDS)) throw new IOException("The encoder did not finish");
-            if (process.exitValue() != 0) throw new IOException("The encoder stopped with code " + process.exitValue());
+            while (true) {
+                long since = System.nanoTime();
+                IOException problem = null;
+                try {
+                    process = FFmpeg.start(arguments(mixer), ProcessBuilder.Redirect.to(directory.resolve("encoder.log").toFile()), readsScreen());
+                    feed(process, mixer);
+                    if (!process.waitFor(60, TimeUnit.SECONDS)) throw new IOException("The encoder did not finish");
+                    if (process.exitValue() != 0) throw new IOException("The encoder stopped with code " + process.exitValue());
+                } catch (IOException e) {
+                    problem = e;
+                }
+                if (process != null) process.destroyForcibly();
+                boolean again = !stopping && resume(mixer, (System.nanoTime() - since) / 1e9);
+                if (!again && problem != null) throw problem;
+                if (!again) return;
+                part++;
+                if (System.nanoTime() - since > 2_000_000_000L) Log.info("The screen went away for a moment; recording goes on. {}", lastLine());
+            }
         } catch (Exception e) {
             failure = e;
             String log = "";
@@ -117,6 +132,21 @@ public class CaptureSession {
             for (Frame frame; (frame = frames.poll()) != null; ) frame.release.run();
         }
     }
+
+    /** What the encoder said last. */
+    private String lastLine() {
+        try {
+            return Files.readString(directory.resolve("encoder.log")).strip().lines().reduce((first, second) -> second).orElse("");
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    /** The encoder ended without being asked to, after {@code seconds}. True to start it again and go on with the same recording. */
+    protected boolean resume(AudioMixer mixer, double seconds) throws InterruptedException { return false; }
+
+    /** Whether anything was recorded at all. */
+    public final boolean worked() { return !segments().isEmpty(); }
 
     /** Whether FFmpeg reads the screen by itself. */
     protected boolean readsScreen() { return false; }
@@ -183,13 +213,14 @@ public class CaptureSession {
     protected final void finish(List<String> args, AudioMixer mixer, String encoder) {
         for (int i = 0; i < (mixer.tracks() == 2 ? 3 : mixer.tracks()); i++) args.addAll(List.of("-map", "[a" + i + "]"));
         // Never repeats pictures: a slow computer then gets fewer frames per second instead of falling further and further behind.
-        args.addAll(List.of("-fps_mode", "vfr", "-enc_time_base", "1/" + fps, "-force_key_frames", "expr:gte(t,n_forced*" + PIECE_SECONDS + ")"));
+        args.addAll(List.of("-fps_mode", "vfr", "-enc_time_base", "1/" + fps, "-force_key_frames",
+                part == 0 ? "expr:gte(t,n_forced*" + PIECE_SECONDS + ")" : "expr:if(isnan(prev_forced_t),1,gte(t,prev_forced_t+" + PIECE_SECONDS + "))"));
         args.addAll(Encoders.realtime(encoder, videoWidth, videoHeight, fps, config.quality, config.bitrate));
         if (lead() > 0) args.addAll(List.of("-bsf:v", "setts=ts=round(TS+" + lead() + "/(" + fps + "*TB))"));
         if (mixer.tracks() > 0) args.addAll(List.of("-c:a", "aac", "-b:a", config.audioBitrate + "k"));
         args.addAll(List.of("-f", "segment", "-segment_time", String.valueOf(PIECE_SECONDS), "-segment_format", "mpegts",
-                "-segment_list_type", "csv", "-segment_list", directory.resolve(LIST).toString(),
-                directory.resolve("seg%06d.ts").toString()));
+                "-segment_list_type", "csv", "-segment_list", directory.resolve(list(part)).toString(),
+                directory.resolve(part == 0 ? "seg%06d.ts" : "seg" + part + "-%06d.ts").toString()));
     }
 
     private String filters(AudioMixer mixer, String encoder) {
@@ -220,19 +251,28 @@ public class CaptureSession {
         return finished || !segments.isEmpty() && segments.getLast().start + PIECE_SECONDS >= end;
     }
 
+    private static String list(int part) { return part == 0 ? "segments.csv" : "segments" + part + ".csv"; }
+
     /** Finished pieces, oldest first. */
     public List<Segment> segments() { return readSegments(directory); }
 
     public static List<Segment> readSegments(Path directory) {
         List<Segment> segments = new ArrayList<>();
         try {
-            Path list = directory.resolve(LIST);
-            if (!Files.exists(list)) return segments;
-            for (String line : Files.readAllLines(list)) {
-                String[] parts = line.split(",");
-                if (parts.length != 3) continue;
-                Path file = directory.resolve(parts[0]);
-                if (Files.exists(file)) segments.add(new Segment(file, Double.parseDouble(parts[1]), Double.parseDouble(parts[2])));
+            // A start that wrote nothing leaves no list, but a later one may.
+            for (int part = 0, missing = 0; missing < 60; part++) {
+                Path list = directory.resolve(list(part));
+                if (!Files.exists(list)) {
+                    missing++;
+                    continue;
+                }
+                missing = 0;
+                for (String line : Files.readAllLines(list)) {
+                    String[] parts = line.split(",");
+                    if (parts.length != 3) continue;
+                    Path file = directory.resolve(parts[0]);
+                    if (Files.exists(file)) segments.add(new Segment(file, Double.parseDouble(parts[1]), Double.parseDouble(parts[2])));
+                }
             }
         } catch (IOException | NumberFormatException e) {
             Log.warn("Could not read the piece list", e);

@@ -179,9 +179,12 @@ public final class FFmpeg {
             if (unneeded != null) unneeded.toFile().delete();
         });
         // With the video chip doing the work, reading the screen costs next to nothing and may go first.
-        if (WINDOWS) WindowsSystem.priority(process.pid(), !screen ? -1 : args.contains("libx264") ? 0 : 1);
+        if (WINDOWS) WindowsSystem.priority(process.pid(), !screen ? -1 : heavy(args) ? 0 : 1);
         return process;
     }
+
+    /** Whether the CPU has to touch every picture. */
+    private static boolean heavy(List<String> args) { return args.contains("libx264") || args.contains("gdigrab") || args.stream().anyMatch(arg -> arg.contains("hwdownload")); }
 
     /** Runs FFmpeg to the end and returns its log. Throws if it fails or takes too long. */
     public static String run(List<String> args, int timeoutSeconds) throws IOException { return run(args, timeoutSeconds, false); }
@@ -265,7 +268,8 @@ public final class FFmpeg {
 
     private static String tail(String log) {
         String text = log.strip();
-        return text.length() > 600 ? text.substring(text.length() - 600) : text;
+        // The first lines name the reason, the last ones what came of it.
+        return text.length() > 800 ? text.substring(0, 500) + " … " + text.substring(text.length() - 250) : text;
     }
 
     /** Written into videos that hold game sound and voice as extra tracks beside the normal mix. */

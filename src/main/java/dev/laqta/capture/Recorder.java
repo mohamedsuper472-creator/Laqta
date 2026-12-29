@@ -76,7 +76,8 @@ public abstract class Recorder {
     private void prepare() {
         try {
             FFmpeg.ensure();
-            if (config.detectedEncoder.isEmpty()) config.detectedEncoder = FFmpeg.detectEncoder();
+            // "The CPU" may only have been the answer because something went wrong once, so it is asked again.
+            if (config.detectedEncoder.isEmpty() || config.detectedEncoder.equals("libx264")) config.detectedEncoder = FFmpeg.detectEncoder();
             if (!config.tuned) {
                 config.tuned = true;
                 // A video chip records Full HD without effort; a CPU alone should start lighter.
@@ -226,12 +227,17 @@ public abstract class Recorder {
     }
 
     /** The encoder stopped by itself. Keeps what was recorded and switches to the safe encoder. */
+    private int accidents;
+
     private void onSessionDied() {
         Active dead = active;
         boolean wasRecording = recording;
         recording = false;
         closeSession();
-        if (fallBack()) {
+        // Something that worked until now is not given up for one accident; the heavier ways cost the game a lot.
+        if (dead.session.worked() && ++accidents < 3) {
+            Log.info("Keeping the same way of capturing");
+        } else if (fallBack()) {
             Log.info("Trying another way of capturing");
         } else if (config.height > 1080) {
             config.height = 1080; // older video chips cannot do 2K or 4K

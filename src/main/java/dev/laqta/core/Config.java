@@ -57,6 +57,8 @@ public final class Config {
     public String screenMode = "";
     /** Computer app: the search for that way that last ran; a newer version of Laqta may know better ones. */
     public int tuning = 0;
+    /** Intel: the part of the chip made only for video works here, so games keep the rest. */
+    public boolean intelLight = false;
     /** Computer app, before version 2.1: keys held together with F7 to F10. Still used where {@link #keys} has nothing. */
     public int hotkeys = 0;
     /** Computer app: the key of each action, as the app's Hotkeys count them. */
@@ -82,7 +84,10 @@ public final class Config {
         if (config == null) config = new Config();
         config.file = file;
         if (!config.cleanGiven) config.micClean = config.cleanGiven = true;
+        // Before version 2.3 one interruption could leave the heavy ways on for good.
+        if (config.tuning < 2 && config.screenMode != null && !config.screenMode.isEmpty()) config.screenMode = config.detectedEncoder = "";
         config.sanitize();
+        Encoders.intelLight = config.intelLight;
         return config;
     }
 

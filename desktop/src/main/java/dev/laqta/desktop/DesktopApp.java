@@ -46,7 +46,7 @@ final class DesktopApp extends App {
     private final javax.swing.Timer timer = new javax.swing.Timer(50, event -> tick());
     private boolean wasRecording, quitting;
     /** Ticks since there was last something to do. */
-    private int quiet;
+    private int quiet, looks;
     private int usedScreen;
     private int[] usedKeys = {};
     private final Updates updates;
@@ -125,6 +125,26 @@ final class DesktopApp extends App {
         }, "laqta-update").start();
     }
 
+    /** Whether recording leaves the CPU alone. */
+    boolean light() { return screen.light(); }
+
+    /** What is needed to find a problem, for the user to paste where they ask for help. No names, sounds or links. */
+    String report() {
+        java.awt.Rectangle area = dev.laqta.capture.ScreenRecorder.pixels(dev.laqta.capture.ScreenRecorder.screen(config));
+        StringBuilder text = new StringBuilder("Laqta ").append(updates.now()).append(", ").append(System.getProperty("os.name")).append(' ').append(System.getProperty("os.version"))
+                .append("\nCPU threads: ").append(Runtime.getRuntime().availableProcessors()).append("\nGraphics: ").append(FFmpeg.WINDOWS ? Windows.cards() : "")
+                .append("\nScreen: ").append(area.width).append('x').append(area.height)
+                .append("\nSettings: ").append(config.height).append("p ").append(config.fps).append(" fps, quality ").append(config.quality).append(", bitrate ").append(config.bitrate)
+                .append("\nWay: ").append(config.screenMode).append(", ").append(config.activeEncoder()).append(config.intelLight ? " light" : "").append('\n');
+        try {
+            List<String> lines = Files.readAllLines(dataDir.resolve("laqta.log"));
+            for (String line : lines.subList(Math.max(0, lines.size() - 120), lines.size())) text.append('\n').append(line);
+        } catch (IOException e) {
+            text.append("\nNo log: ").append(e);
+        }
+        return text.toString().replace(System.getProperty("user.home"), "~").replaceAll("https?://\\S+", "(link)");
+    }
+
     /** Lets go of all keys while the user picks one, and takes them again after. */
     void holdKeys(boolean on) { hotkeys.use(on ? usedKeys : new int[Hotkeys.ACTIONS.size()]); }
 
@@ -153,6 +173,7 @@ final class DesktopApp extends App {
             bar.show(recording && config.indicator);
             if (window != null) window.wake();
         }
+        if (recording && ++looks % 20 == 0) bar.show(config.indicator && !(FFmpeg.WINDOWS && Windows.gameInFront()));
         if (recording) bar.tick();
     }
 

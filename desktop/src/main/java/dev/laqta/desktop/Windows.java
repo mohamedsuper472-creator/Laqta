@@ -5,7 +5,9 @@ import com.sun.jna.Memory;
 import com.sun.jna.Native;
 import com.sun.jna.Pointer;
 import com.sun.jna.WString;
+import com.sun.jna.platform.win32.Advapi32Util;
 import com.sun.jna.platform.win32.Guid.GUID;
+import com.sun.jna.platform.win32.WinReg;
 import com.sun.jna.ptr.IntByReference;
 import com.sun.jna.ptr.PointerByReference;
 import dev.laqta.core.Log;
@@ -14,6 +16,7 @@ import java.awt.Component;
 import java.awt.Window;
 import java.awt.event.KeyEvent;
 import java.nio.file.Path;
+import java.util.List;
 
 /** Small things only Windows offers. None of them is needed to work, so failures are only noted. */
 final class Windows {
@@ -41,6 +44,38 @@ final class Windows {
         } catch (Throwable error) {
             return false;
         }
+    }
+
+    /** Whether the window in use fills its whole screen, as games do. Something small on top of it would make Windows work harder. */
+    static boolean gameInFront() {
+        try {
+            Pointer window = Function.getFunction("user32", "GetForegroundWindow", Function.ALT_CONVENTION).invokePointer(new Object[0]);
+            if (window == null) return false;
+            char[] name = new char[64];
+            call("user32", "GetClassNameW", window, name, name.length);
+            if (List.of("Progman", "WorkerW", "Shell_TrayWnd").contains(Native.toString(name))) return false;
+            Memory place = new Memory(16), about = new Memory(40);
+            about.setInt(0, 40);
+            Pointer screen = Function.getFunction("user32", "MonitorFromWindow", Function.ALT_CONVENTION).invokePointer(new Object[]{window, 2});
+            if (call("user32", "GetWindowRect", window, place) == 0 || call("user32", "GetMonitorInfoW", screen, about) == 0) return false;
+            return place.getInt(0) <= about.getInt(4) && place.getInt(4) <= about.getInt(8) && place.getInt(8) >= about.getInt(12) && place.getInt(12) >= about.getInt(16);
+        } catch (Throwable error) {
+            return false;
+        }
+    }
+
+    /** Names of the graphics cards. */
+    static List<String> cards() {
+        List<String> found = new java.util.ArrayList<>();
+        String place = "SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\000";
+        for (int i = 0; i < 6; i++) {
+            try {
+                found.add(Advapi32Util.registryGetStringValue(WinReg.HKEY_LOCAL_MACHINE, place + i, "DriverDesc"));
+            } catch (Throwable error) {
+                // No card with this number.
+            }
+        }
+        return found;
     }
 
     private static Pointer handle(Component window) { return Native.getComponentPointer(window); }

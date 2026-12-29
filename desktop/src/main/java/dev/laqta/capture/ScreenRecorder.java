@@ -16,11 +16,11 @@ import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -32,7 +32,7 @@ public final class ScreenRecorder extends Recorder {
     private enum Mode { GPU, COPY, GDI, X11 }
 
     /** Raised when the search for the best way changes, so it runs again after an update. */
-    private static final int TUNING = 1;
+    private static final int TUNING = 2;
 
     public ScreenRecorder(Config config, Path dataDir) { super(config, dataDir); }
 
@@ -63,7 +63,8 @@ public final class ScreenRecorder extends Recorder {
     protected void tune() throws IOException {
         if (config.tuning < TUNING) config.screenMode = "";
         config.tuning = TUNING;
-        for (Mode mode : modes()) if (mode.name().equals(config.screenMode)) return;
+        // The best way is kept. Anything else is looked at again at every start: perhaps it was only a bad moment.
+        if (modes().getFirst().name().equals(config.screenMode)) return;
         for (Mode mode : modes()) {
             if (works(mode, config.activeEncoder())) {
                 use(mode);
@@ -87,12 +88,22 @@ public final class ScreenRecorder extends Recorder {
     }
 
     private boolean works(Mode mode, String encoder) {
+        if (!encoder.equals("h264_qsv")) return tries(mode, encoder);
+        // Intel has a part made only for video beside the one that draws games. Older chips do not.
+        for (boolean light : new boolean[]{true, false}) {
+            Encoders.intelLight = config.intelLight = light;
+            if (tries(mode, encoder)) return true;
+        }
+        return false;
+    }
+
+    private boolean tries(Mode mode, String encoder) {
         if (mode == Mode.GPU && encoder.equals("libx264")) return false;
         Rectangle area = pixels(screen(config));
         Dimension size = size(config, area);
         List<String> args = new ArrayList<>(List.of("-nostdin", "-loglevel", "error"));
         args.addAll(source(mode, config, area));
-        args.addAll(List.of("-filter_complex", picture(mode, config, encoder, area, size.width, size.height, 0, 0), "-map", "[v]", "-t", "0.6"));
+        args.addAll(List.of("-filter_complex", picture(mode, config, encoder, area, size.width, size.height, 0, 0, false), "-map", "[v]", "-t", "0.6"));
         args.addAll(Encoders.realtime(encoder, size.width, size.height, config.fps, config.quality, config.bitrate));
         args.addAll(List.of("-f", "null", "-"));
         try {
@@ -109,6 +120,7 @@ public final class ScreenRecorder extends Recorder {
         int next = modes().indexOf(mode()) + 1;
         if (next >= modes().size()) return false;
         config.screenMode = modes().get(next).name();
+        Log.info("From now on, until Laqta starts again: {}", config.screenMode);
         return true;
     }
 
@@ -151,7 +163,7 @@ public final class ScreenRecorder extends Recorder {
     private static int lead(int fps) { return Math.ceilDiv(fps * 9, 20); }
 
     /** {@code epoch} is the recording's zero on the computer's clock in microseconds; 0 while testing. */
-    private static String picture(Mode mode, Config config, String encoder, Rectangle from, int width, int height, int input, long epoch) {
+    private static String picture(Mode mode, Config config, String encoder, Rectangle from, int width, int height, int input, long epoch, boolean resize) {
         String grab = "ddagrab=output_idx=" + config.screen + ":framerate=" + config.fps + ":draw_mouse=" + (config.cursor ? 1 : 0);
         String early = "-" + lead(config.fps) + "/" + config.fps + "/TB";
         String clock = epoch == 0 ? "" : switch (mode) {
@@ -162,7 +174,7 @@ public final class ScreenRecorder extends Recorder {
         };
         String card = ",scale_d3d11=" + width + ":" + height + ":format=nv12:extra_hw_frames=8";
         String rhythm = ",settb=1/" + config.fps + "[v]";
-        boolean same = from.width == width && from.height == height;
+        boolean same = !resize && from.width == width && from.height == height;
         return switch (mode) {
             case GPU -> grab + clock + switch (encoder) {
                 case "h264_nvenc" -> same ? "" : card;
@@ -186,11 +198,17 @@ public final class ScreenRecorder extends Recorder {
     }
 
     private static final class Session extends CaptureSession {
-        private final Rectangle area;
+        private Rectangle area;
         private final Mode mode;
         private static final String PROGRESS = "progress.txt";
         private ServerSocket door;
         private volatile double kept = 1;
+        private double recorded, expected;
+        /** Heard while the screen was away; written as soon as there is an encoder again, so that sound never has a hole. */
+        private record Sound(int track, long millis, byte[] pcm) {}
+        private final List<Sound> missed = new ArrayList<>();
+        private long epoch;
+        private int tries;
 
         Session(Config config, Path directory, Rectangle area, int width, int height, Mode mode) throws IOException {
             super(config, directory, 0, 0, width, height);
@@ -205,19 +223,24 @@ public final class ScreenRecorder extends Recorder {
         @Override
         protected List<String> arguments(AudioMixer mixer) throws IOException {
             String encoder = config.activeEncoder();
+            if (part > 0) area = pixels(screen(config)); // a game may have changed the screen's size
+            Files.deleteIfExists(directory().resolve(PROGRESS));
             List<String> args = new ArrayList<>(List.of("-loglevel", "warning", "-y", "-copyts", "-stats_period", "1", "-progress", directory().resolve(PROGRESS).toString()));
             args.addAll(source(mode, config, area));
             int sound = args.contains("-i") ? 1 : 0;
             if (mixer.tracks() > 0) {
                 // The keyboard line of FFmpeg stays free for the stop command, so sound travels through a door inside this computer.
+                if (door != null) door.close();
                 door = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
-                door.setSoTimeout(20_000);
+                door.setSoTimeout(250);
                 args.addAll(List.of("-thread_queue_size", "512", "-f", "matroska", "-probesize", "32", "-analyzeduration", "0", "-i", "tcp://127.0.0.1:" + door.getLocalPort()));
             }
-            startNanos = System.nanoTime();
-            mixer.begin(startNanos);
-            long epoch = System.currentTimeMillis() * 1000;
-            args.addAll(List.of("-filter_complex", picture(mode, config, encoder, area, videoWidth, videoHeight, 0, epoch) + sound(mixer, sound), "-map", "[v]"));
+            if (epoch == 0) {
+                startNanos = System.nanoTime();
+                mixer.begin(startNanos);
+                epoch = System.currentTimeMillis() * 1000;
+            }
+            args.addAll(List.of("-filter_complex", picture(mode, config, encoder, area, videoWidth, videoHeight, 0, epoch, part > 0) + sound(mixer, sound), "-map", "[v]"));
             finish(args, mixer, encoder);
             return args;
         }
@@ -230,8 +253,10 @@ public final class ScreenRecorder extends Recorder {
                     while (!isStopping() && process.isAlive()) Thread.sleep(30);
                     quit(keyboard);
                 } else {
-                    try (ServerSocket open = door; Socket line = open.accept(); OutputStream out = line.getOutputStream()) {
+                    try (ServerSocket open = door; Socket line = knock(open, process); OutputStream out = line.getOutputStream()) {
                         MkvWriter mkv = new MkvWriter(out, 0, 0, mixer.tracks());
+                        for (Sound sound : missed) mkv.audio(sound.track, sound.millis, sound.pcm, sound.pcm.length);
+                        missed.clear();
                         while ((!isStopping() || soundMissing(mixer)) && process.isAlive()) {
                             while (mixer.next(System.nanoTime() - startNanos)) {
                                 for (int i = 0; i < mixer.tracks(); i++) mkv.audio(i, mixer.lastChunkMillis(), mixer.pcm(i), mixer.pcm(i).length);
@@ -242,8 +267,39 @@ public final class ScreenRecorder extends Recorder {
                     }
                 }
                 if (!process.waitFor(20, TimeUnit.SECONDS)) throw new IOException("The recorder did not stop");
+            } finally {
+                count();
             }
-            count();
+        }
+
+        private static Socket knock(ServerSocket door, Process process) throws IOException {
+            for (int i = 0; i < 80 && process.isAlive(); i++) {
+                try {
+                    return door.accept();
+                } catch (SocketTimeoutException e) {
+                    // Not there yet.
+                }
+            }
+            throw new IOException("The encoder did not start");
+        }
+
+        /**
+         * Windows takes the screen away from every recorder when a game goes full screen, and while it asks for a password.
+         * It is there again a moment later, so the same recording goes on, with sound that never stopped.
+         */
+        @Override
+        protected boolean resume(AudioMixer mixer, double seconds) throws InterruptedException {
+            boolean before = worked();
+            tries = seconds > 5 ? 1 : tries + 1;
+            if (tries > (before ? 40 : 3)) return false;
+            long until = System.nanoTime() + Math.min(1500, 100L * tries) * 1_000_000;
+            while (System.nanoTime() < until && !isStopping()) {
+                while (mixer.tracks() > 0 && mixer.next(System.nanoTime() - startNanos)) {
+                    for (int i = 0; i < mixer.tracks(); i++) missed.add(new Sound(i, mixer.lastChunkMillis(), mixer.pcm(i).clone()));
+                }
+                Thread.sleep(20);
+            }
+            return !isStopping();
         }
 
         @Override
@@ -270,7 +326,9 @@ public final class ScreenRecorder extends Recorder {
             }
             double wanted = (time - start) / 1e6 * fps;
             if (wanted < fps * 4) return;
-            kept = Math.min(1, (pictures - first) / wanted);
+            recorded += Math.min(wanted, pictures - first);
+            expected += wanted;
+            kept = recorded / expected;
             Log.info("Recorded {}% of {} pictures a second at {}x{}, {} with {}", Math.round(kept * 100), fps, videoWidth, videoHeight, mode, config.activeEncoder());
         }
 
@@ -280,6 +338,6 @@ public final class ScreenRecorder extends Recorder {
         }
     }
 
-    /** What is used, for the settings page. */
-    public String describe() { return mode().name().toLowerCase(Locale.ROOT); }
+    /** False when the CPU has to help with every picture, which games feel. */
+    public boolean light() { return !FFmpeg.WINDOWS || mode() == Mode.GPU; }
 }

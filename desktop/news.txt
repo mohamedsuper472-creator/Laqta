@@ -1,2 +1,2 @@
-التحديث بقى بيظهر قدامك لوحده، ومشغّل ناعم 60 فريم، و Noise Cancellation أقوى
-Updates now show up by themselves, a smooth 60 frame player and stronger Noise Cancellation
+أخف على الألعاب، والتسجيل مبيقفش ولا بيوحش لما اللعبة تدخل شاشة كاملة
+Lighter on games, and recordings no longer stop or get worse when a game goes full screen
