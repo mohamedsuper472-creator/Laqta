@@ -1,0 +1,8 @@
+{
+  "version": "2.2.0",
+  "base": "1",
+  "ar": "مشغّل ناعم 60 فريم وشاشة كاملة، صورة أوضح، و Noise Cancellation أقوى",
+  "en": "Smooth 60 frame player with a full view, sharper recordings and stronger Noise Cancellation",
+  "full": {"url": "https://raw.githubusercontent.com/mohamedsuper472-creator/Laqta/updates/LaqtaSetup-2.2.0.exe", "sha256": "f7df7588dae297fc894389d80f715c3b92a489bdb01ea606694566b1f5b8bb0b", "size": 49726198},
+  "small": {"url": "https://raw.githubusercontent.com/mohamedsuper472-creator/Laqta/updates/LaqtaUpdate-2.2.0.exe", "sha256": "53b057460db8d66f83880c2e7ab8c0205c2d5c0959827d1ea1e953df68d9c1d5", "size": 9734162}
+}

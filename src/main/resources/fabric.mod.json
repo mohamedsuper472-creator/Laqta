@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "laqta",
+  "version": "${version}",
+  "name": "Laqta",
+  "description": "Record your whole game, menus included, save clips of what just happened, and edit them in a full video editor without leaving Minecraft. Made for weak laptops.\n\nF9 record, F8 save clip, F10 open.",
+  "authors": ["Laqta"],
+  "license": "GPL-3.0-or-later",
+  "icon": "assets/laqta/icon.png",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["dev.laqta.Laqta"],
+    "modmenu": ["dev.laqta.gui.ModMenuIntegration"]
+  },
+  "mixins": ["laqta.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.17.2",
+    "minecraft": "~1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  },
+  "suggests": { "modmenu": "*" }
+}

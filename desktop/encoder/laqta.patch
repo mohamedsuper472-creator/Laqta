@@ -1,0 +1,46 @@
+--- a/fftools/ffmpeg.c
++++ b/fftools/ffmpeg.c
+@@ -961,6 +961,33 @@
+ #endif
+ }
+ 
++#ifdef _WIN32
++#include <windows.h>
++
++/* Laqta: Windows wakes a program only every 15.6 ms unless it asks for better, and a screen
++ * read 60 times a second then misses a picture or two every second. */
++static void laqta_keep_rhythm(void)
++{
++    typedef LONG (WINAPI *GpuPriority)(HANDLE, int);
++    typedef BOOL (WINAPI *Information)(HANDLE, int, LPVOID, DWORD);
++    typedef UINT (WINAPI *Period)(UINT);
++    struct { ULONG version, control, state; } full_speed = { 1, 1 | 4, 0 };
++    HMODULE winmm = LoadLibraryExW(L"winmm.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
++    HMODULE gdi = LoadLibraryExW(L"gdi32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
++    Period period = winmm ? (Period)(void *)GetProcAddress(winmm, "timeBeginPeriod") : NULL;
++    Information information = (Information)(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetProcessInformation");
++    GpuPriority gpu = gdi ? (GpuPriority)(void *)GetProcAddress(gdi, "D3DKMTSetProcessSchedulingPriorityClass") : NULL;
++    /* Neither slower nor with a coarser clock because its window is not in front (Windows 11). */
++    if (information)
++        information(GetCurrentProcess(), 4, &full_speed, sizeof(full_speed));
++    if (period)
++        period(1);
++    /* A game may fill the graphics card; the few copies made here go in between. */
++    if (gpu && gpu(GetCurrentProcess(), 4) != 0)
++        gpu(GetCurrentProcess(), 3);
++}
++#endif
++
+ int main(int argc, char **argv)
+ {
+     Scheduler *sch = NULL;
+@@ -969,6 +996,9 @@
+     BenchmarkTimeStamps ti;
+ 
+     init_dynload();
++#ifdef _WIN32
++    laqta_keep_rhythm();
++#endif
+ 
+     setvbuf(stderr,NULL,_IONBF,0); /* win32 runtime needs this */
+ 

@@ -1,0 +1,64 @@
+plugins {
+    id 'net.fabricmc.fabric-loom-remap' version '1.14-SNAPSHOT'
+}
+
+version = "${mod_version}+mc${minecraft_version}"
+group = 'dev.laqta'
+base { archivesName = 'laqta' }
+
+repositories {
+    mavenCentral()
+    // Mod Menu publishes its files on GitHub releases.
+    exclusiveContent {
+        forRepository {
+            ivy {
+                url = 'https://github.com/TerraformersMC/ModMenu/releases/download'
+                patternLayout { artifact 'v[revision]/modmenu-[revision].jar' }
+                metadataSources { artifact() }
+            }
+        }
+        filter { includeGroup 'modmenu-release' }
+    }
+}
+
+configurations { ffmpegWindows { transitive = false } }
+
+dependencies {
+    minecraft "com.mojang:minecraft:${minecraft_version}"
+    mappings loom.officialMojangMappings()
+    modImplementation "net.fabricmc:fabric-loader:${loader_version}"
+    modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+    modCompileOnly "modmenu-release:modmenu:${modmenu_version}"
+    modLocalRuntime "modmenu-release:modmenu:${modmenu_version}"
+    ffmpegWindows "org.bytedeco:ffmpeg:${ffmpeg_version}:windows-x86_64-gpl"
+}
+
+java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
+tasks.withType(JavaCompile).configureEach { it.options.encoding = 'UTF-8'; it.options.release = 21 }
+
+// Only the program and its libraries, not the Java bindings around them.
+def ffmpegFiles = ['ffmpeg.exe', 'avcodec-62.dll', 'avdevice-62.dll', 'avfilter-11.dll', 'avformat-62.dll', 'avutil-60.dll', 'swresample-6.dll', 'swscale-9.dll']
+def bundleFfmpeg = tasks.register('bundleFfmpeg', Sync) {
+    from({ zipTree(configurations.ffmpegWindows.singleFile) }) {
+        include ffmpegFiles.collect { "org/bytedeco/ffmpeg/windows-x86_64-gpl/$it" }
+        eachFile { path = "laqta-ffmpeg/windows-x64/$name" }
+        includeEmptyDirs = false
+    }
+    into layout.buildDirectory.dir('ffmpeg')
+    inputs.property 'files', ffmpegFiles
+    doLast {
+        def folder = new File(destinationDir, 'laqta-ffmpeg/windows-x64')
+        ffmpegFiles.each { assert new File(folder, it).isFile() : "missing $it" }
+        new File(folder, 'files.txt').text = ffmpegFiles.join('\n')
+    }
+}
+
+processResources {
+    def version = project.version
+    inputs.property 'version', version
+    filesMatching('fabric.mod.json') { expand version: version }
+}
+jar {
+    from bundleFfmpeg
+    from('LICENSE', 'THIRD-PARTY.md', 'OFL.txt')
+}
