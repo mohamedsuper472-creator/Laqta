@@ -756,6 +756,7 @@
   "laqta.update.get": "حدّث (%s ميجا)",
   "laqta.update.loading": "بينزل %s%%",
   "laqta.update.installing": "بيتثبّت وهيفتح لوحده",
+  "laqta.update.later": "بعدين",
   "laqta.update.button": "حدّث",
   "laqta.update.toast": "فيه نسخة جديدة من لقطة",
   "laqta.update.toast.hint": "نسخة %s. افتح لقطة ودوس حدّث",

@@ -73,6 +73,8 @@ public final class Studio {
     private long messageUntil;
     /** The project to return to when the studio is opened again. */
     private static Path open;
+    /** The version the user was already asked about since the program started. */
+    private static String offered = "";
     /** A slow job going on: its title and how far it is, or -1. */
     private volatile String job;
     private volatile double jobDone;
@@ -238,7 +240,17 @@ public final class Studio {
     /** Draws only what moves while a video plays. */
     void tick(Ui ui) { page.tick(ui); }
 
+    /** Shows a newer version once, in the middle of the first page, so that nobody has to look for it. */
+    private void offerUpdate() {
+        var updates = host.updates();
+        if (updates == null || updates.state() != dev.laqta.core.Updates.State.AVAILABLE || offered.equals(updates.version())) return;
+        if (dialog != null || job != null || !(page instanceof Home)) return;
+        offered = updates.version();
+        dialog = Dialogs.update(updates);
+    }
+
     void frame(Ui ui) {
+        offerUpdate();
         boolean typing = ui.focus != null;
         ui.blocked = dialog != null;
         ui.fill(0, 0, ui.width, ui.height, Ui.BACK);

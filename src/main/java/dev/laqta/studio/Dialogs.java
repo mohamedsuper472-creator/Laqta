@@ -4,6 +4,7 @@ import dev.laqta.capture.Recorder;
 import dev.laqta.core.Config;
 import dev.laqta.core.Encoders;
 import dev.laqta.core.Log;
+import dev.laqta.core.Updates;
 import dev.laqta.edit.Exporter;
 import dev.laqta.edit.Project;
 import dev.laqta.share.Discord;
@@ -48,6 +49,30 @@ final class Dialogs {
                 studio.dialog = null;
                 yes.run();
             }
+        };
+    }
+
+    static Studio.Dialog update(Updates updates) {
+        return (ui, studio) -> {
+            Updates.State state = updates.state();
+            boolean busy = state == Updates.State.LOADING || state == Updates.State.READY;
+            float[] at = frame(ui, 460, 236, tr("update.toast"));
+            float x = at[0] + 28, y = at[1];
+            ui.center(tr("update.there", updates.version()), x, y + 56, 404, 15, Ui.MINT, true);
+            float line = y + 88;
+            for (String part : Ui.wrap(state == Updates.State.FAILED ? tr("update.failed") : updates.news(), 404, 12.5f)) {
+                if (line > y + 130) break;
+                ui.center(part, x, line, 404, 12.5f, Ui.DIM, false);
+                line += 18;
+            }
+            if (busy) {
+                if (state == Updates.State.READY) ui.center(tr("update.installing"), x, y + 178, 404, 15, Ui.TEXT, true);
+                else bar(ui, x, y + 166, 404, updates.done());
+                ui.wakeIn(150);
+                return;
+            }
+            if (ui.button("later", x, y + 164, 130, 46, tr("update.later"), null, Ui.Style.PLAIN, true, null)) studio.dialog = null;
+            if (ui.button("yes", x + 142, y + 164, 262, 46, tr("update.get", updates.megabytes()), "download", Ui.Style.MAIN, true, null)) studio.host.update();
         };
     }
 

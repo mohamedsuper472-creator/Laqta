@@ -756,6 +756,7 @@
   "laqta.update.get": "Update (%s MB)",
   "laqta.update.loading": "Getting it %s%%",
   "laqta.update.installing": "Installing, it opens again by itself",
+  "laqta.update.later": "Later",
   "laqta.update.button": "Update",
   "laqta.update.toast": "A new version of Laqta",
   "laqta.update.toast.hint": "Version %s. Open Laqta and press Update",

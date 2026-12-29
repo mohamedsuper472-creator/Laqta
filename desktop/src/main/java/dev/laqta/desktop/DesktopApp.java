@@ -50,6 +50,9 @@ final class DesktopApp extends App {
     private int usedScreen;
     private int[] usedKeys = {};
     private final Updates updates;
+    private final Object look = new Object();
+    /** When the last look for a newer version ended; 0 before the first. */
+    private volatile long looked;
     private String told = "";
     private String usedEncoder, usedLanguage = "";
     private JsonObject gameSounds;
@@ -79,6 +82,12 @@ final class DesktopApp extends App {
         if (!hidden || tray == null) open(files);
     }
 
+    /** The window was opened: a good moment to look again, unless that was just done. */
+    private void lookSoon() {
+        if (looked == 0 || System.nanoTime() - looked < 300_000_000_000L) return;
+        synchronized (look) { look.notifyAll(); }
+    }
+
     private void watchUpdates() {
         try {
             Thread.sleep(8000); // the start itself comes first
@@ -89,7 +98,10 @@ final class DesktopApp extends App {
                     App.notify("laqta.update.toast", Lang.tr("laqta.update.toast.hint", told));
                     EventQueue.invokeLater(() -> { if (window != null) window.wake(); });
                 }
-                Thread.sleep(6 * 3_600_000L);
+                // Right after the computer starts there may be no internet yet.
+                boolean missed = config.updates && updates.state() == Updates.State.FAILED;
+                looked = System.nanoTime();
+                synchronized (look) { look.wait(missed ? 60_000 : 3_600_000); }
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -121,6 +133,7 @@ final class DesktopApp extends App {
         if (window == null) window = new StudioWindow(this);
         window.front();
         if (!files.isEmpty()) window.drop(files);
+        lookSoon();
     }
 
     private void tick() {

@@ -41,7 +41,7 @@ The keys can be changed: in the game's Controls for the mod, in Settings > Recor
 ## Updates of the app
 
 The app reads `update.json` at `app_updates` (`gradle.properties`) every few hours and offers a newer version; the user decides.
-The installers and `update.json` are kept in this repository; the `updates` branch, which the app reads, points at the same commit as `main`.
+The installers and `update.json` are in the `updates` branch, which the app reads. It holds only the newest versions, without older history.
 To publish one: raise `mod_version`, write the news in `desktop/news.txt`, build, and put the three files from the output
 folder at that address. Raise `app_base` when Java or FFmpeg changed, so that everyone gets the full installer. Downloads
 are checked against the SHA-256 in `update.json`.
