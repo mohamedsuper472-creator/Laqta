@@ -13,12 +13,15 @@ import java.awt.Rectangle;
 import java.awt.geom.AffineTransform;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -32,7 +35,7 @@ public final class ScreenRecorder extends Recorder {
     private enum Mode { GPU, COPY, GDI, X11 }
 
     /** Raised when the search for the best way changes, so it runs again after an update. */
-    private static final int TUNING = 2;
+    private static final int TUNING = 3;
 
     public ScreenRecorder(Config config, Path dataDir) { super(config, dataDir); }
 
@@ -178,9 +181,12 @@ public final class ScreenRecorder extends Recorder {
         return switch (mode) {
             case GPU -> grab + clock + switch (encoder) {
                 case "h264_nvenc" -> same ? "" : card;
-                case "h264_qsv" -> card + ",hwmap=derive_device=qsv,format=qsv";
+                // Intel does the shrinking itself: what scale_d3d11 gives cannot be handed over to it.
+                case "h264_qsv" -> ",hwmap=derive_device=qsv,format=qsv,vpp_qsv=w=" + width + ":h=" + height + ":format=nv12:out_color_matrix=bt709:out_range=tv";
+                // Windows' own encoder does not say when it is done with a picture on the card, and FFmpeg would paint the next one over it.
+                case "h264_mf" -> card + ",hwdownload,format=nv12";
                 default -> card;
-            } + rhythm;
+            } + (resize && !encoder.equals("libx264") ? ",fps=" + config.fps : "") + rhythm;
             case COPY -> grab + clock + ",hwdownload,format=bgra," + shrink(same, width, height, encoder) + rhythm;
             default -> "[" + input + ":v]" + (clock.isEmpty() ? "null," : clock.substring(1) + ",") + shrink(same, width, height, encoder) + rhythm;
         };
@@ -204,16 +210,20 @@ public final class ScreenRecorder extends Recorder {
         private ServerSocket door;
         private volatile double kept = 1;
         private double recorded, expected;
-        /** Heard while the screen was away; written as soon as there is an encoder again, so that sound never has a hole. */
+        /** The latest sound. A new encoder gets it again from where the last piece on disk began, so that sound never has a hole. */
         private record Sound(int track, long millis, byte[] pcm) {}
-        private final List<Sound> missed = new ArrayList<>();
+        private final ArrayDeque<Sound> recent = new ArrayDeque<>();
+        private static final int KEPT_MILLIS = 20_000;
         private long epoch;
         private int tries;
+        private long watched, moved, seen;
 
         Session(Config config, Path directory, Rectangle area, int width, int height, Mode mode) throws IOException {
             super(config, directory, 0, 0, width, height);
             this.area = area;
             this.mode = mode;
+            // Late sound makes FFmpeg wait with the pictures. The app does next to nothing, so a busy game does not feel this.
+            FFmpeg.soundOnTime();
             begin();
         }
 
@@ -225,6 +235,7 @@ public final class ScreenRecorder extends Recorder {
             String encoder = config.activeEncoder();
             if (part > 0) area = pixels(screen(config)); // a game may have changed the screen's size
             Files.deleteIfExists(directory().resolve(PROGRESS));
+            watched = moved = seen = 0;
             List<String> args = new ArrayList<>(List.of("-loglevel", "warning", "-y", "-copyts", "-stats_period", "1", "-progress", directory().resolve(PROGRESS).toString()));
             args.addAll(source(mode, config, area));
             int sound = args.contains("-i") ? 1 : 0;
@@ -250,18 +261,25 @@ public final class ScreenRecorder extends Recorder {
             Leash.add(process);
             try (OutputStream keyboard = process.getOutputStream()) {
                 if (mixer.tracks() == 0) {
-                    while (!isStopping() && process.isAlive()) Thread.sleep(30);
+                    while (!isStopping() && process.isAlive()) {
+                        Thread.sleep(30);
+                        watch();
+                    }
                     quit(keyboard);
                 } else {
                     try (ServerSocket open = door; Socket line = knock(open, process); OutputStream out = line.getOutputStream()) {
                         MkvWriter mkv = new MkvWriter(out, 0, 0, mixer.tracks());
-                        for (Sound sound : missed) mkv.audio(sound.track, sound.millis, sound.pcm, sound.pcm.length);
-                        missed.clear();
+                        List<Segment> done = part == 0 ? List.of() : segments();
+                        double from = done.isEmpty() ? 0 : done.getLast().start() * 1000 - 1000;
+                        for (Sound sound : recent) if (sound.millis >= from) mkv.audio(sound.track, sound.millis, sound.pcm, sound.pcm.length);
                         while ((!isStopping() || soundMissing(mixer)) && process.isAlive()) {
                             while (mixer.next(System.nanoTime() - startNanos)) {
+                                hear(mixer);
+                                while (recent.getFirst().millis < mixer.lastChunkMillis() - KEPT_MILLIS) recent.removeFirst();
                                 for (int i = 0; i < mixer.tracks(); i++) mkv.audio(i, mixer.lastChunkMillis(), mixer.pcm(i), mixer.pcm(i).length);
                             }
                             Thread.sleep(8);
+                            watch();
                         }
                         quit(keyboard);
                     }
@@ -269,6 +287,33 @@ public final class ScreenRecorder extends Recorder {
                 if (!process.waitFor(20, TimeUnit.SECONDS)) throw new IOException("The recorder did not stop");
             } finally {
                 count();
+            }
+        }
+
+        /** A graphics driver can hang without an error. The encoder is then started again like after any other interruption. */
+        private void watch() throws IOException {
+            long now = System.nanoTime();
+            if (now - watched < 1_000_000_000L) return;
+            watched = now;
+            long pictures = pictures();
+            if (pictures != seen || pictures == 0) {
+                if (pictures != seen || moved == 0) moved = now;
+                seen = pictures;
+            }
+            if (now - moved > (pictures == 0 ? 15 : 4) * 1_000_000_000L) throw new IOException("The encoder hangs");
+        }
+
+        /** How many pictures are done, from the end of FFmpeg's notes. */
+        private long pictures() {
+            try (RandomAccessFile notes = new RandomAccessFile(directory().resolve(PROGRESS).toFile(), "r")) {
+                byte[] end = new byte[(int) Math.min(900, notes.length())];
+                notes.seek(notes.length() - end.length);
+                notes.readFully(end);
+                String text = new String(end, StandardCharsets.US_ASCII);
+                int at = text.lastIndexOf("frame="), stop = text.indexOf('\n', at);
+                return at < 0 || stop < 0 ? seen : Long.parseLong(text.substring(at + 6, stop).trim());
+            } catch (IOException | NumberFormatException e) {
+                return seen;
             }
         }
 
@@ -294,12 +339,14 @@ public final class ScreenRecorder extends Recorder {
             if (tries > (before ? 40 : 3)) return false;
             long until = System.nanoTime() + Math.min(1500, 100L * tries) * 1_000_000;
             while (System.nanoTime() < until && !isStopping()) {
-                while (mixer.tracks() > 0 && mixer.next(System.nanoTime() - startNanos)) {
-                    for (int i = 0; i < mixer.tracks(); i++) missed.add(new Sound(i, mixer.lastChunkMillis(), mixer.pcm(i).clone()));
-                }
+                while (mixer.tracks() > 0 && mixer.next(System.nanoTime() - startNanos)) hear(mixer);
                 Thread.sleep(20);
             }
             return !isStopping();
+        }
+
+        private void hear(AudioMixer mixer) {
+            for (int i = 0; i < mixer.tracks(); i++) recent.add(new Sound(i, mixer.lastChunkMillis(), mixer.pcm(i).clone()));
         }
 
         @Override
@@ -310,14 +357,16 @@ public final class ScreenRecorder extends Recorder {
 
         /** Compares the pictures in the video with the time that passed, from FFmpeg's own notes. */
         private void count() {
-            long pictures = 0, first = -1, start = 0, time = 0;
+            long pictures = 0, repeated = 0, first = -1, start = 0, time = 0;
             try {
                 for (String line : Files.readAllLines(directory().resolve(PROGRESS))) {
                     if (line.startsWith("frame=")) pictures = Long.parseLong(line.substring(6).trim());
+                    // Pictures that only fill the place of a missed one do not count.
+                    if (line.startsWith("dup_frames=")) repeated = Long.parseLong(line.substring(11).trim());
                     if (!line.startsWith("out_time_us=") || line.endsWith("N/A") || pictures == 0) continue;
                     time = Long.parseLong(line.substring(12).trim());
                     if (first < 0) {
-                        first = pictures;
+                        first = pictures - repeated;
                         start = time;
                     }
                 }
@@ -326,7 +375,7 @@ public final class ScreenRecorder extends Recorder {
             }
             double wanted = (time - start) / 1e6 * fps;
             if (wanted < fps * 4) return;
-            recorded += Math.min(wanted, pictures - first);
+            recorded += Math.clamp(pictures - repeated - first, 0, wanted);
             expected += wanted;
             kept = recorded / expected;
             Log.info("Recorded {}% of {} pictures a second at {}x{}, {} with {}", Math.round(kept * 100), fps, videoWidth, videoHeight, mode, config.activeEncoder());

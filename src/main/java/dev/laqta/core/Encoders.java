@@ -25,6 +25,8 @@ public final class Encoders {
     /** Settings for encoding while playing: speed first. */
     public static List<String> realtime(String encoder, int width, int height, int fps, int quality, int megabits) {
         int bitrate = megabits > 0 ? megabits * 1_000_000 : bitrate(width, height, fps, quality);
+        // The separate video part needs a little more room for the same look.
+        if (megabits == 0 && encoder.equals("h264_qsv") && intelLight) bitrate += bitrate / 3;
         List<String> args = new ArrayList<>(List.of("-c:v", encoder));
         switch (encoder) {
             case "h264_nvenc" -> args.addAll(List.of("-preset", (long) width * height * fps > 2560L * 1440 * 60 ? "p2" : "p4", "-tune", "hq", "-rc", "vbr", "-spatial-aq", "1", "-forced-idr", "1"));
@@ -32,7 +34,7 @@ public final class Encoders {
                 args.addAll(List.of("-preset", intelLight ? "medium" : "faster", "-forced_idr", "1"));
                 if (intelLight) args.addAll(List.of("-low_power", "1"));
             }
-            case "h264_mf" -> args.addAll(List.of("-hw_encoding", "1"));
+            case "h264_mf" -> args.addAll(List.of("-hw_encoding", "1", "-profile:v", "100", "-scenario", "camera_record"));
             case "h264_videotoolbox" -> args.addAll(List.of("-realtime", "1"));
             default -> {
                 int threads = Math.clamp(Runtime.getRuntime().availableProcessors() / 2, 1, height > 1080 ? 8 : 4);

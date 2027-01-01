@@ -1,2 +1,2 @@
-أخف على الألعاب، والتسجيل مبيقفش ولا بيوحش لما اللعبة تدخل شاشة كاملة
-Lighter on games, and recordings no longer stop or get worse when a game goes full screen
+صوت أنضف وماشي مع الصورة، وإصلاح لتعليق التسجيل وضياع الصور
+Cleaner sound that stays with the picture, and fixes for freezing recordings and missed pictures

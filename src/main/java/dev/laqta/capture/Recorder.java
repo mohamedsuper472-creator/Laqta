@@ -296,7 +296,8 @@ public abstract class Recorder {
         Path output = unique(folder, name, ".mp4");
         Path partial = folder.resolve(output.getFileName() + ".part");
         try {
-            FFmpeg.joinSegments(pieces, partial, work.resolve("join.log"), Files.exists(work.resolve(CaptureSession.SPLIT_MARKER)));
+            FFmpeg.joinSegments(pieces, partial, work.resolve("join.log"), Files.exists(work.resolve(CaptureSession.SPLIT_MARKER)),
+                    CaptureSession.mended(pieces) ? config.audioBitrate : 0);
             Files.move(partial, output);
         } finally {
             Files.deleteIfExists(partial);

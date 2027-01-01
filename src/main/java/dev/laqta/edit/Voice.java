@@ -35,7 +35,7 @@ public enum Voice {
 
     /** Removes noise from a voice with a small trained network, closes the microphone between words, then evens out how loud it is. The file sits in FFmpeg's own folder. */
     public static final String CLEAN = "highpass=f=80,arnndn=m=" + dev.laqta.core.FFmpeg.VOICE_MODEL
-            + ",agate=threshold=0.009:ratio=4:range=0.05:attack=3:release=260:detection=rms,deesser=i=0.3,acompressor=threshold=0.07:ratio=3:attack=6:release=180:makeup=2.2,alimiter=limit=0.93:level=0";
+            + ",agate=threshold=0.005:ratio=2:range=0.2:attack=3:release=450:detection=rms,deesser=i=0.3,acompressor=threshold=0.07:ratio=3:attack=6:release=180:makeup=2.2,alimiter=limit=0.93:level=0";
 
     final String filter;
 

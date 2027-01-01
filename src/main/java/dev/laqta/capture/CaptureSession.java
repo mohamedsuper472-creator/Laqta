@@ -12,6 +12,7 @@ import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -114,6 +115,7 @@ public class CaptureSession {
                 boolean again = !stopping && resume(mixer, (System.nanoTime() - since) / 1e9);
                 if (!again && problem != null) throw problem;
                 if (!again) return;
+                keepUnfinished();
                 part++;
                 if (System.nanoTime() - since > 2_000_000_000L) Log.info("The screen went away for a moment; recording goes on. {}", lastLine());
             }
@@ -132,6 +134,24 @@ public class CaptureSession {
             for (Frame frame; (frame = frames.poll()) != null; ) frame.release.run();
         }
     }
+
+    /** An encoder that was cut off did not list its last piece, but nearly all of it is on disk. */
+    private void keepUnfinished() throws IOException {
+        List<Segment> done = segments();
+        String prefix = part == 0 ? "seg0" : "seg" + part + "-";
+        double now = (System.nanoTime() - startNanos) / 1e9, start = done.isEmpty() ? Math.max(0, now - PIECE_SECONDS) : done.getLast().end;
+        try (Stream<Path> files = Files.list(directory)) {
+            for (Path file : files.filter(path -> path.getFileName().toString().startsWith(prefix) && path.toString().endsWith(".ts")
+                    && done.stream().noneMatch(segment -> segment.file.equals(path))).sorted().toList()) {
+                // Less than this is only a start that failed.
+                if (Files.size(file) > 50_000) Files.writeString(directory.resolve(list(part)), file.getFileName() + "," + start + "," + Math.max(start, now) + "\n",
+                        StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            }
+        }
+    }
+
+    /** Whether these pieces come from an encoder that had to be started again. */
+    public static boolean mended(List<Path> pieces) { return pieces.stream().anyMatch(piece -> piece.getFileName().toString().indexOf('-') > 0); }
 
     /** What the encoder said last. */
     private String lastLine() {
@@ -212,8 +232,10 @@ public class CaptureSession {
     /** Everything after the picture filters: sound tracks, the encoder and the pieces on disk. */
     protected final void finish(List<String> args, AudioMixer mixer, String encoder) {
         for (int i = 0; i < (mixer.tracks() == 2 ? 3 : mixer.tracks()); i++) args.addAll(List.of("-map", "[a" + i + "]"));
-        // Never repeats pictures: a slow computer then gets fewer frames per second instead of falling further and further behind.
-        args.addAll(List.of("-fps_mode", "vfr", "-enc_time_base", "1/" + fps, "-force_key_frames",
+        // Only for the picture: sound needs its own, much finer clock.
+        // A video chip repeats a picture for nothing, and an even rhythm keeps sound and picture together in every player.
+        // The CPU never repeats: a slow computer then gets fewer frames per second instead of falling further and further behind.
+        args.addAll(List.of("-fps_mode", readsScreen() && part == 0 && !encoder.equals("libx264") ? "cfr" : "vfr", "-enc_time_base:v", "1/" + fps, "-force_key_frames",
                 part == 0 ? "expr:gte(t,n_forced*" + PIECE_SECONDS + ")" : "expr:if(isnan(prev_forced_t),1,gte(t,prev_forced_t+" + PIECE_SECONDS + "))"));
         args.addAll(Encoders.realtime(encoder, videoWidth, videoHeight, fps, config.quality, config.bitrate));
         if (lead() > 0) args.addAll(List.of("-bsf:v", "setts=ts=round(TS+" + lead() + "/(" + fps + "*TB))"));
@@ -258,6 +280,7 @@ public class CaptureSession {
 
     public static List<Segment> readSegments(Path directory) {
         List<Segment> segments = new ArrayList<>();
+        double end = 0;
         try {
             // A start that wrote nothing leaves no list, but a later one may.
             for (int part = 0, missing = 0; missing < 60; part++) {
@@ -271,7 +294,11 @@ public class CaptureSession {
                     String[] parts = line.split(",");
                     if (parts.length != 3) continue;
                     Path file = directory.resolve(parts[0]);
-                    if (Files.exists(file)) segments.add(new Segment(file, Double.parseDouble(parts[1]), Double.parseDouble(parts[2])));
+                    double start = Double.parseDouble(parts[1]);
+                    // FFmpeg writes 0 for the first piece of every start.
+                    if (part > 0 && start == 0) start = end;
+                    end = Double.parseDouble(parts[2]);
+                    if (Files.exists(file)) segments.add(new Segment(file, start, end));
                 }
             }
         } catch (IOException | NumberFormatException e) {

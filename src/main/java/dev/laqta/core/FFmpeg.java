@@ -183,8 +183,11 @@ public final class FFmpeg {
         return process;
     }
 
-    /** Whether the CPU has to touch every picture. */
-    private static boolean heavy(List<String> args) { return args.contains("libx264") || args.contains("gdigrab") || args.stream().anyMatch(arg -> arg.contains("hwdownload")); }
+    /** Lets this program hand over its sound in time while a game keeps the CPU busy. */
+    public static void soundOnTime() { if (WINDOWS) WindowsSystem.priority(ProcessHandle.current().pid(), 1); }
+
+    /** Whether the CPU has to work on every picture. Only fetching small finished ones, as for h264_mf, is light. */
+    private static boolean heavy(List<String> args) { return args.contains("libx264") || args.contains("gdigrab") || args.stream().anyMatch(arg -> arg.contains("hwdownload,format=bgra")); }
 
     /** Runs FFmpeg to the end and returns its log. Throws if it fails or takes too long. */
     public static String run(List<String> args, int timeoutSeconds) throws IOException { return run(args, timeoutSeconds, false); }
@@ -320,9 +323,15 @@ public final class FFmpeg {
         return List.of("h264_nvenc");
     }
 
-    /** Joins MPEG-TS pieces into one MP4 without re-encoding, so it takes almost no CPU. */
-    public static void joinSegments(List<Path> segments, Path output, Path log, boolean split) throws IOException {
-        List<String> args = new ArrayList<>(List.of("-loglevel", "error", "-y", "-f", "mpegts", "-i", "pipe:0", "-map", "0", "-c", "copy"));
+    /** Joins MPEG-TS pieces into one MP4 without re-encoding, so it takes almost no CPU.
+     * When the recording was interrupted, {@code mend} is the bitrate for writing its sound again: what two pieces both have is
+     * dropped and real holes become silence, because players that skip a hole play all later sound too early. */
+    public static void joinSegments(List<Path> segments, Path output, Path log, boolean split, int mend) throws IOException {
+        List<String> args = new ArrayList<>(List.of("-loglevel", "error", "-y"));
+        // Otherwise FFmpeg "repairs" the clock where two pieces meet.
+        if (mend > 0) args.addAll(List.of("-copyts", "-start_at_zero"));
+        args.addAll(List.of("-f", "mpegts", "-i", "pipe:0", "-map", "0", "-c", "copy"));
+        if (mend > 0) args.addAll(List.of("-c:a", "aac", "-b:a", mend + "k", "-filter:a", "aresample=async=1:min_hard_comp=0.03"));
         if (split) args.addAll(List.of("-metadata", "comment=" + SPLIT_NOTE, "-disposition:a:0", "default", "-disposition:a:1", "0", "-disposition:a:2", "0"));
         args.addAll(List.of("-movflags", "+faststart", "-f", "mp4", output.toString()));
         Process process = start(args, ProcessBuilder.Redirect.to(log.toFile()));

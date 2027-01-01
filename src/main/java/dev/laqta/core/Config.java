@@ -84,8 +84,8 @@ public final class Config {
         if (config == null) config = new Config();
         config.file = file;
         if (!config.cleanGiven) config.micClean = config.cleanGiven = true;
-        // Before version 2.3 one interruption could leave the heavy ways on for good.
-        if (config.tuning < 2 && config.screenMode != null && !config.screenMode.isEmpty()) config.screenMode = config.detectedEncoder = "";
+        // Before version 2.4 one interruption could leave the heavy ways on for good, and Intel was given the wrong one.
+        if (config.tuning < 3 && config.screenMode != null && !config.screenMode.isEmpty()) config.screenMode = config.detectedEncoder = "";
         config.sanitize();
         Encoders.intelLight = config.intelLight;
         return config;
