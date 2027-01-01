@@ -1,0 +1,8 @@
+{
+  "version": "2.4.0",
+  "base": "1",
+  "ar": "صوت أنضف وماشي مع الصورة، وإصلاح لتعليق التسجيل وضياع الصور",
+  "en": "Cleaner sound that stays with the picture, and fixes for freezing recordings and missed pictures",
+  "full": {"url": "https://raw.githubusercontent.com/mohamedsuper472-creator/Laqta/updates/LaqtaSetup-2.4.0.exe", "sha256": "9efe4b79b41000d4eebfcf8f336de47deb221fbca3b7135e2c12dbfac8037c30", "size": 49729574},
+  "small": {"url": "https://raw.githubusercontent.com/mohamedsuper472-creator/Laqta/updates/LaqtaUpdate-2.4.0.exe", "sha256": "0947a62c6a89171f100b62624d8f38bfe6da96ae6d1a92ac9c7a03d5434ec625", "size": 9744507}
+}
